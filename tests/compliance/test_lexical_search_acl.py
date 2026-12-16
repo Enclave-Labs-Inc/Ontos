@@ -3,11 +3,17 @@
 BM25 depends on corpus statistics. If forbidden facts counted toward them,
 a caller could infer their existence from how visible results are ordered.
 Results and ranks must be identical whether or not forbidden data exists.
+
+Every search test runs twice (#134): `uncached` is the store's first query,
+built from scratch; `cached` first warms the same scope and broader scopes,
+so the answer comes from a reused index.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -54,6 +60,25 @@ VISIBLE = [
 FORBIDDEN = [_fact("x:widget", "rel", f"x:hr{n}", n=100 + n, acl_ref="acl:hr") for n in range(8)]
 
 
+Search = Callable[..., Awaitable[list[Fact]]]
+WARM_SCOPES: list[dict[str, Any]] = [
+    {"acl_subject": None, "allowed_acls": None},
+    {"acl_subject": "user:admin", "allowed_acls": ["acl:hr", "acl:finance"]},
+]
+
+
+@pytest.fixture(params=["uncached", "cached"])
+def search(request: pytest.FixtureRequest) -> Search:
+    async def run(store: NetworkxStore, query: str, **kwargs: Any) -> list[Fact]:
+        if request.param == "cached":
+            scope = {key: kwargs[key] for key in ("acl_subject", "allowed_acls") if key in kwargs}
+            for warm in [*WARM_SCOPES, scope]:
+                await store.search("warm widget", mode="lexical", **warm)
+        return await store.search(query, mode="lexical", **kwargs)
+
+    return run
+
+
 async def _store(*, with_forbidden: bool) -> NetworkxStore:
     store = NetworkxStore()
     for fact in VISIBLE + (FORBIDDEN if with_forbidden else []):
@@ -82,25 +107,25 @@ def test_corpus_would_leak_under_global_statistics() -> None:
     ],
 )
 async def test_results_and_ranks_identical_with_or_without_forbidden_facts(
-    caller: dict[str, object],
+    caller: dict[str, object], search: Search
 ) -> None:
-    without = await (await _store(with_forbidden=False)).search(QUERY, mode="lexical", **caller)  # type: ignore[arg-type]
-    with_ = await (await _store(with_forbidden=True)).search(QUERY, mode="lexical", **caller)  # type: ignore[arg-type]
+    without = await search(await _store(with_forbidden=False), QUERY, **caller)
+    with_ = await search(await _store(with_forbidden=True), QUERY, **caller)
 
     assert [f.id for f in with_] == [f.id for f in without] == [UUID(int=1), UUID(int=2)]
 
 
 @pytest.mark.asyncio
-async def test_authorized_caller_does_see_the_restricted_facts() -> None:
+async def test_authorized_caller_does_see_the_restricted_facts(search: Search) -> None:
     store = await _store(with_forbidden=True)
 
-    hits = await store.search(QUERY, mode="lexical", k=20, allowed_acls=["acl:hr"])
+    hits = await search(store, QUERY, k=20, allowed_acls=["acl:hr"])
 
     assert {f.id for f in FORBIDDEN} <= {f.id for f in hits}
 
 
 @pytest.mark.asyncio
-async def test_restricted_entity_names_and_aliases_never_match() -> None:
+async def test_restricted_entity_names_and_aliases_never_match(search: Search) -> None:
     """A public fact pointing at an entity a restricted document claimed."""
     store = NetworkxStore()
     await store.add_fact(_fact("Project:p1", "owned_by", "Company:acme", n=1))
@@ -116,20 +141,18 @@ async def test_restricted_entity_names_and_aliases_never_match() -> None:
     )
 
     for query in ("falcon", "skyhawk", "falcon acme"):
-        assert await store.search(query, mode="lexical", allowed_acls=[]) == []
-    assert [
-        f.id for f in await store.search("skyhawk", mode="lexical", allowed_acls=["acl:hr"])
-    ] == [UUID(int=1)]
+        assert await search(store, query, allowed_acls=[]) == []
+    assert [f.id for f in await search(store, "skyhawk", allowed_acls=["acl:hr"])] == [UUID(int=1)]
 
 
 @pytest.mark.asyncio
-async def test_closed_facts_do_not_affect_current_ranks() -> None:
+async def test_closed_facts_do_not_affect_current_ranks(search: Search) -> None:
     store = await _store(with_forbidden=False)
-    baseline = [f.id for f in await store.search(QUERY, mode="lexical")]
+    baseline = [f.id for f in await search(store, QUERY)]
 
     for n in range(8):
         closed = _fact("x:widget", "rel", f"x:old{n}", n=200 + n)
         await store.add_fact(closed)
         await store.close_fact(closed.id, T0 + timedelta(days=1))
 
-    assert [f.id for f in await store.search(QUERY, mode="lexical")] == baseline
+    assert [f.id for f in await search(store, QUERY)] == baseline
