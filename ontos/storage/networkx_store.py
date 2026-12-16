@@ -32,8 +32,10 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import heapq
 import itertools
 import pickle
+from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -53,11 +55,17 @@ from ontos.storage.base import (
     StorageError,
     StoredCandidate,
 )
-from ontos.storage.lexical import SearchMode, rank_bm25
+from ontos.storage.lexical import LexicalIndex, SearchMode
 from ontos.storage.models import GraphScan, StoredEntity
 from ontos.storage.sources import SourceRecord
 
 log = structlog.get_logger(__name__)
+
+# A visibility scope: exactly the arguments that decide which facts a
+# search can see. One lexical index per scope, never shared between scopes.
+type _Scope = tuple[frozenset[str] | None, str | None, datetime | None]
+type _ReadOrder = tuple[float, str]
+_LEXICAL_SCOPES_CACHED = 8
 
 
 def _fact_alive_at(fact: Fact, ts: datetime | None) -> bool:
@@ -105,6 +113,10 @@ class NetworkxStore:
         # read-only callers (e.g. `ontos query`) never rewrite the file —
         # that would clobber a concurrent writer's newer snapshot.
         self._dirty: bool = False
+        # In memory only: never pickled by `flush` or returned by `scan`.
+        self._lexical_scopes: OrderedDict[
+            _Scope, tuple[LexicalIndex[_ReadOrder], dict[_ReadOrder, Fact]]
+        ] = OrderedDict()
         if path is not None and path.exists() and path.stat().st_size > 0:
             self._load_from(path)
 
@@ -347,6 +359,7 @@ class NetworkxStore:
         self._graph.add_node(fact.object_id)
         self._graph.add_edge(fact.subject_id, fact.object_id, key=fact.id, fact=fact)
         self._facts[fact.id] = fact
+        self._lexical_scopes.clear()
         self._dirty = True
 
     def _close(self, current: Fact, t_invalid: datetime, superseded_by: UUID | None) -> None:
@@ -358,6 +371,7 @@ class NetworkxStore:
         # The stubs type edge keys as str, but MultiDiGraph accepts any hashable
         # (see networkx MultiDiGraph.add_edge docs); we key on the UUID at runtime.
         self._graph[current.subject_id][current.object_id][fact_id]["fact"] = replacement  # type: ignore[index]
+        self._lexical_scopes.clear()
         self._dirty = True
 
     async def upsert_entity(self, entity: Entity, *, acl_ref: str | None = None) -> None:
@@ -420,6 +434,7 @@ class NetworkxStore:
             provenance_extractor_id=entity.provenance.extractor_id,
             acl_ref=effective_acl,
         )
+        self._lexical_scopes.clear()
         self._dirty = True
 
     async def get_fact(self, fact_id: UUID) -> Fact | None:
@@ -448,28 +463,15 @@ class NetworkxStore:
         allowed_acls: list[str] | None = None,
         mode: SearchMode = "substring",
     ) -> list[Fact]:
-        # Text per fact: ids, predicate, and the canonical names and aliases
-        # of endpoint entities the caller can see (#82).
         allowed_set = set(allowed_acls) if allowed_acls is not None else None
-        visible: list[tuple[Fact, list[str]]] = []
-        for fact in self._facts.values():
-            if not _fact_alive_at(fact, as_of):
-                continue
-            if not self._fact_visible(fact, acl_subject, allowed_set):
-                continue
-            fields = [fact.subject_id, fact.predicate, fact.object_id]
-            for endpoint in (fact.subject_id, fact.object_id):
-                fields += self._visible_names(endpoint, acl_subject, allowed_set)
-            visible.append((fact, fields))
-
         if mode == "lexical":
-            by_id = {fact.id: fact for fact, _ in visible}
-            ranked = rank_bm25(query, ((fact.id, fields) for fact, fields in visible))
-            ranked.sort(key=lambda pair: (-pair[0], *_read_order(by_id[pair[1]])))
-            return [by_id[fact_id] for _, fact_id in ranked[:k]]
+            index, by_order = self._lexical_index(as_of, acl_subject, allowed_set)
+            top = heapq.nsmallest(k, index.rank(query), key=lambda pair: (-pair[0], pair[1]))
+            return [by_order[order] for _, order in top]
         if mode != "substring":
             raise ValueError(f"unknown search mode: {mode!r}")
 
+        visible = self._visible_documents(as_of, acl_subject, allowed_set)
         needle = query.lower()
         matches: list[tuple[float, Fact]] = []
         for fact, fields in visible:
@@ -481,6 +483,57 @@ class NetworkxStore:
         # Same order as Neo4jStore.search (#102).
         matches.sort(key=lambda pair: (-pair[0], *_read_order(pair[1])))
         return [fact for _, fact in matches[:k]]
+
+    def _visible_documents(
+        self,
+        as_of: datetime | None,
+        acl_subject: str | None,
+        allowed_acls: set[str] | None,
+    ) -> list[tuple[Fact, list[str]]]:
+        """Text per visible fact: ids, predicate, and visible endpoint names (#82)."""
+        visible: list[tuple[Fact, list[str]]] = []
+        for fact in self._facts.values():
+            if not _fact_alive_at(fact, as_of):
+                continue
+            if not self._fact_visible(fact, acl_subject, allowed_acls):
+                continue
+            fields = [fact.subject_id, fact.predicate, fact.object_id]
+            for endpoint in (fact.subject_id, fact.object_id):
+                fields += self._visible_names(endpoint, acl_subject, allowed_acls)
+            visible.append((fact, fields))
+        return visible
+
+    def _lexical_index(
+        self,
+        as_of: datetime | None,
+        acl_subject: str | None,
+        allowed_acls: set[str] | None,
+    ) -> tuple[LexicalIndex[_ReadOrder], dict[_ReadOrder, Fact]]:
+        """The BM25 index over exactly this scope's visible facts (#134).
+
+        Keyed by each fact's read order, which is unique and is the tie-break,
+        so ranking a query needs no per-fact lookups. Every write that can
+        change which facts or names a scope sees clears all scopes, so a
+        cached index always equals a freshly built one.
+        """
+        scope: _Scope = (
+            frozenset(allowed_acls) if allowed_acls is not None else None,
+            acl_subject,
+            as_of,
+        )
+        cached = self._lexical_scopes.get(scope)
+        if cached is not None:
+            self._lexical_scopes.move_to_end(scope)
+            return cached
+        visible = self._visible_documents(as_of, acl_subject, allowed_acls)
+        built = (
+            LexicalIndex((_read_order(fact), fields) for fact, fields in visible),
+            {_read_order(fact): fact for fact, _ in visible},
+        )
+        self._lexical_scopes[scope] = built
+        if len(self._lexical_scopes) > _LEXICAL_SCOPES_CACHED:
+            self._lexical_scopes.popitem(last=False)
+        return built
 
     async def search_entities(
         self,
@@ -1007,6 +1060,7 @@ class NetworkxStore:
         self._candidates.clear()
         self._candidate_order.clear()
         self._source_acls.clear()
+        self._lexical_scopes.clear()
 
 
 def _read_order(fact: Fact) -> tuple[float, str]:

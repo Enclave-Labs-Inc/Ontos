@@ -75,16 +75,32 @@ No scores, and no counts of filtered facts, are ever recorded.
 
 ## Cost
 
-Each query scores every fact visible to the caller.
+### NetworkX
 
-On NetworkX this is about 3× the cost of substring search:
+The first query in a visibility scope, meaning the exact
+`(allowed_acls, acl_subject, as_of)` arguments, filters and tokenizes
+every fact visible to the caller and builds the BM25 statistics. Later
+queries in the same scope reuse that index and score only the facts
+that share a token with the query.
 
-| Visible facts | Time per query |
+| 50k visible facts | Time per query |
 | --- | --- |
-| 10k | about 85 ms |
-| 50k | about 0.5 s |
+| First query in a scope | about 0.5 s |
+| Repeat query in the same scope | about 15 ms |
 
-On Neo4j, the text of the visible facts is transferred to the runtime
-for each query.
+`tests/benchmarks/test_lexical_cache_speed.py` measures this.
 
-A per-ACL-scope cached index is the planned optimisation.
+The cache never weakens the permission rule above:
+- each scope has its own index, built only from what that scope sees;
+- any `add_fact`, `close_fact`, `supersede` or `upsert_entity` drops
+  every cached scope, so the next query rebuilds from current data;
+- the store keeps the 8 most recently used scopes, in memory only. They
+  are never written to the store file or returned by `scan()`.
+
+Results and ranks are identical with and without the cache.
+
+### Neo4j
+
+The text of the visible facts is transferred to the runtime and scored
+for each query. Neo4j can have writers in other processes, which an
+in-process cache would not see.
