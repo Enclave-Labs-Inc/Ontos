@@ -308,6 +308,15 @@ class NetworkxStore:
         self._source_acls.add(identity)
         self._dirty = True
 
+    async def provenance_sources(self) -> set[SourceRecord]:
+        """Every (source_id, acl_ref) pair on stored facts and candidates."""
+        return {
+            SourceRecord(fact.provenance.source_id, fact.acl_ref) for fact in self._facts.values()
+        } | {
+            SourceRecord(candidate.provenance.source_id, candidate.acl_ref)
+            for candidate in self._candidates.values()
+        }
+
     @property
     def path(self) -> Path | None:
         """The persistence path for this store, or None for in-memory."""

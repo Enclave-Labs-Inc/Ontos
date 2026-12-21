@@ -418,6 +418,20 @@ class Neo4jStore:
         async with self._driver.session(database=self._database) as session:
             await session.execute_write(_register)
 
+    async def provenance_sources(self) -> set[SourceRecord]:
+        """Every (source_id, acl_ref) pair on stored facts and candidates."""
+        query = """
+            MATCH (:Entity)-[r:RELATES]->(:Entity)
+            RETURN r.prov_source_id AS source_id, r.acl_ref AS acl_ref
+            UNION
+            MATCH (c:RejectedCandidate)
+            RETURN c.source_id AS source_id, c.acl_ref AS acl_ref
+        """
+        async with self._driver.session(database=self._database) as session:
+            result = await session.run(query)
+            rows = await result.data()
+        return {SourceRecord(row["source_id"], row["acl_ref"]) for row in rows}
+
     async def add_candidates(
         self,
         candidates: list[RejectedCandidate],
