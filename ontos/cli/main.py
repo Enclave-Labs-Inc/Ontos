@@ -2787,7 +2787,11 @@ def sources_backfill(
     a source id seen under several ACLs is reported and never registered.
     """
     from ontos.runtime.server import build_authz, build_store, initialize_store
-    from ontos.runtime.source_backfill import SourceBackfillDeniedError, backfill_sources
+    from ontos.runtime.source_backfill import (
+        SourceBackfillDeniedError,
+        audit_source_backfill_setup_failure,
+        backfill_sources,
+    )
     from ontos.storage.sources import SourceProvenanceIndex, SourceRecord, SourceRegistry
 
     storage_url, storage_password_env = _cli_storage_override(ctx)
@@ -2818,10 +2822,28 @@ def sources_backfill(
 
     async def _run() -> None:
         audit = await _open_cli_audit(cfg)
+
+        async def audit_setup_failure(
+            decision: Literal["authorization_error", "storage_error"],
+        ) -> None:
+            await audit_source_backfill_setup_failure(
+                audit=audit,
+                subject=acting_on_behalf_of,
+                agent_identity="ontos-cli-local-operator",
+                decision=decision,
+                apply=apply,
+            )
+
         store = None
         try:
             try:
                 authz = build_authz(cfg)
+            except Exception:
+                await audit_setup_failure("authorization_error")
+                typer.echo("Authorization unavailable.", err=True)
+                raise typer.Exit(code=1) from None
+
+            try:
                 store = build_store(cfg)
                 if not isinstance(store, SourceRegistry) or not isinstance(
                     store, SourceProvenanceIndex
@@ -2829,14 +2851,15 @@ def sources_backfill(
                     raise TypeError("Storage does not support the source registry")
                 await initialize_store(store)
             except Exception:
-                typer.echo("Authorization or storage unavailable.", err=True)
+                await audit_setup_failure("storage_error")
+                typer.echo("Storage unavailable.", err=True)
                 raise typer.Exit(code=1) from None
 
             opened = store
 
             async def persist() -> None:
                 nonlocal store
-                # NetworkX persists on close; nothing counts as registered before it.
+                # NetworkX writes registrations to disk only on close.
                 store = None
                 await opened.close()
 

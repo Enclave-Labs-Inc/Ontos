@@ -40,6 +40,61 @@ def _sorted(sources: set[SourceRecord]) -> tuple[SourceRecord, ...]:
     return tuple(sorted(sources, key=lambda item: (item.source_id, item.acl_ref or "")))
 
 
+async def _emit(
+    audit: AuditSink,
+    *,
+    subject: str,
+    agent_identity: str,
+    decision: BackfillDecision,
+    apply: bool,
+    identity_assurance: str,
+    started: float,
+    result: SourceBackfill | None = None,
+) -> None:
+    arguments: dict[str, object] = {"identity_assurance": identity_assurance, "apply": apply}
+    if result is not None:
+        arguments.update(
+            new_count=len(result.new),
+            already_registered_count=len(result.already_registered),
+            conflicting_count=len(result.conflicting),
+            scope_ref=_scope_reference(audit, result.new) if result.new else None,
+        )
+    await emit_record(
+        audit,
+        query_id=None,
+        agent_identity=agent_identity,
+        acting_on_behalf_of=subject or None,
+        query_text="source registry backfill",
+        tool_invoked="ontos.sources.backfill",
+        tool_arguments=arguments,
+        result_fact_ids=[],
+        latency_ms=(time.perf_counter() - started) * 1000,
+        model_versions={"component": "source-backfill-v1"},
+        policy_decisions=[{"policy": "source_backfill", "result": decision}],
+    )
+
+
+async def audit_source_backfill_setup_failure(
+    *,
+    audit: AuditSink,
+    subject: str,
+    agent_identity: str,
+    decision: Literal["authorization_error", "storage_error"],
+    apply: bool,
+    identity_assurance: str = "operator_asserted",
+) -> None:
+    """Audit a backfill that never ran because authz or storage could not be set up."""
+    await _emit(
+        audit,
+        subject=subject,
+        agent_identity=agent_identity,
+        decision=decision,
+        apply=apply,
+        identity_assurance=identity_assurance,
+        started=time.perf_counter(),
+    )
+
+
 async def backfill_sources(
     *,
     index: SourceProvenanceIndex,
@@ -61,26 +116,15 @@ async def backfill_sources(
     started = time.perf_counter()
 
     async def emit(decision: BackfillDecision, result: SourceBackfill | None = None) -> None:
-        arguments: dict[str, object] = {"identity_assurance": identity_assurance, "apply": apply}
-        if result is not None:
-            arguments.update(
-                new_count=len(result.new),
-                already_registered_count=len(result.already_registered),
-                conflicting_count=len(result.conflicting),
-                scope_ref=_scope_reference(audit, result.new) if result.new else None,
-            )
-        await emit_record(
+        await _emit(
             audit,
-            query_id=None,
+            subject=subject,
             agent_identity=agent_identity,
-            acting_on_behalf_of=subject or None,
-            query_text="source registry backfill",
-            tool_invoked="ontos.sources.backfill",
-            tool_arguments=arguments,
-            result_fact_ids=[],
-            latency_ms=(time.perf_counter() - started) * 1000,
-            model_versions={"component": "source-backfill-v1"},
-            policy_decisions=[{"policy": "source_backfill", "result": decision}],
+            decision=decision,
+            apply=apply,
+            identity_assurance=identity_assurance,
+            started=started,
+            result=result,
         )
 
     if not subject.strip() or authz is None:
