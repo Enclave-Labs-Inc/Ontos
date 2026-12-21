@@ -118,6 +118,60 @@ def test_non_approver_is_denied(tmp_path: Path, cli_env: InMemoryAuthz) -> None:
     assert not _registered(tmp_path / "store.pkl", "hr/handbook.md", "acl:hr")
 
 
+def _audit_decisions(tmp_path: Path) -> list[str]:
+    from sqlalchemy import select
+
+    from ontos.audit.postgres import PostgresAuditEmitter
+    from ontos.runtime.models import ArticleTwelveField
+
+    async def read() -> list[str]:
+        audit = PostgresAuditEmitter.from_url(f"sqlite+aiosqlite:///{tmp_path / 'audit.sqlite'}")
+        try:
+            await audit.initialize()
+            assert await audit.verify_chain_async()
+            async with audit._engine.connect() as conn:
+                rows = (
+                    await conn.execute(
+                        select(audit._table.c.article12).order_by(audit._table.c.ordinal)
+                    )
+                ).scalars()
+                return [
+                    json.loads(row[ArticleTwelveField.POLICY_DECISIONS])[0]["result"]
+                    for row in rows
+                ]
+        finally:
+            await audit.close()
+
+    return asyncio.run(read())
+
+
+def test_authorization_setup_failure_is_audited(
+    tmp_path: Path, cli_env: InMemoryAuthz, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(tmp_path / "store.pkl")
+
+    def broken(config: object) -> InMemoryAuthz:
+        raise RuntimeError("authz backend down")
+
+    monkeypatch.setattr(ontos.runtime.server, "build_authz", broken)
+
+    result = runner.invoke(app, _args(tmp_path, "--apply"))
+
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert _audit_decisions(tmp_path) == ["authorization_error"]
+
+
+def test_storage_setup_failure_is_audited(tmp_path: Path, cli_env: InMemoryAuthz) -> None:
+    (tmp_path / "store.pkl").write_bytes(b"not a pickle")
+
+    result = runner.invoke(app, _args(tmp_path, "--apply"))
+
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert _audit_decisions(tmp_path) == ["storage_error"]
+
+
 def test_requires_persistent_audit(
     tmp_path: Path, cli_env: InMemoryAuthz, monkeypatch: pytest.MonkeyPatch
 ) -> None:
