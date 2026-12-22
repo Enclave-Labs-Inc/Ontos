@@ -31,7 +31,10 @@ Scripts are in `$BIN`.
    - the change is the smallest reasonable one; nothing in the diff lacks a reason
      (principles → *Laziness*, *Every line traces to evidence*);
    - no guard, retry or swallowed error hides a root cause;
-   - the repo's own rules hold;
+   - the repo's own rules hold. A Non-negotiable the change weakens on purpose (its Tradeoffs,
+     an AC, or a finding QA or an earlier review let through) needs a `[factory:signoff]` issue
+     comment naming it; without one → BLOCKED per handoff.md → *Non-negotiable findings need a
+     human*, `move <n> Blocked`. That is not a bounce;
    - no correctness, security or data-loss problem you can show with a run.
    Style preferences go under Notes and never block.
 6. **Land it.** If approved, check the prompt's *Auto-merge* line. The gate waits for the merge

@@ -8,6 +8,9 @@ Checks:
   push       no push or force-push to the base branch (main/master by default)
   merge      no `gh pr merge`, and no merge or factory/gate status through `gh api`: merges go
              through factory-merge-gate.sh
+  signoff    no GitHub comment, issue or PR text carrying `[factory:signoff]`: only a human signs
+             off a Non-negotiable finding. Lanes post with the human's token, so the comment
+             author cannot tell them apart; this check is what keeps the marker human-only.
 
 Commands inside `bash -c` / `sh -c` / `eval` are checked too, and git's global options
 (`git -C <dir>`, `-c k=v`) are understood.
@@ -206,6 +209,34 @@ def check_merge(cmds):
                 return "only factory-merge-gate.sh posts the factory/gate status"
 
 
+SIGNOFF = "[factory:signoff]"
+BODY_FILE_FLAGS = {"--body-file", "-F", "--input"}
+
+
+def check_signoff(raw, cmds, cwd):
+    refusal = f"only a human writes {SIGNOFF}; put the finding in a BLOCKED comment instead"
+    gh = [t for t in cmds if t and os.path.basename(t[0]) == "gh"]
+    if not gh:
+        return None
+    # The raw text covers inline bodies, heredocs and pipes into `--body-file -`.
+    if SIGNOFF in raw:
+        return refusal
+    for t in gh:
+        for i, a in enumerate(t):
+            flag, _, inline = a.partition("=")
+            if flag not in BODY_FILE_FLAGS or not (inline or i + 1 < len(t)):
+                continue
+            ref = inline or t[i + 1]
+            # -F key=@file (gh api) points at a file too
+            path = ref.split("=@", 1)[1] if "=@" in ref else ref.lstrip("@")
+            try:
+                if SIGNOFF in resolve(path, cwd).read_text(errors="replace"):
+                    return refusal
+            except OSError:
+                pass
+    return None
+
+
 def evaluate(event, root, base="main", off=()):
     tool = event.get("tool_name", "")
     ti = event.get("tool_input") or {}
@@ -218,6 +249,7 @@ def evaluate(event, root, base="main", off=()):
             ("delete", lambda: check_delete(cmds, cwd, root)),
             ("push", lambda: check_push(cmds, cwd, base)),
             ("merge", lambda: check_merge(cmds)),
+            ("signoff", lambda: check_signoff(ti.get("command", ""), cmds, cwd)),
         ]
     elif tool in ("Read", "Edit", "Write", "NotebookEdit"):
         checks = [("secrets", lambda: check_secrets_file(ti.get("file_path") or ti.get("notebook_path")))]

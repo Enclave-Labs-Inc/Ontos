@@ -34,6 +34,8 @@ scripts folder (`$BIN`) and the findings file path to write.
 5. Write the findings file (format in `.claude/skills/factory/references/handoff.md` →
    *Adversary findings file*): each finding with title, the exact command, the output it printed,
    the expected output and the AC it breaks. The command must reproduce from a fresh shell.
+   Tag a finding with `non_negotiable` when it breaks one of the repo `CLAUDE.md`'s
+   Non-negotiables, even if the PR documents it as a Tradeoff: that call is a human's, not yours.
 
 ## Rules
 

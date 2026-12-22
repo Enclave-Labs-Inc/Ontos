@@ -36,11 +36,16 @@ folder for that patch-id.
 8. **Adversary findings.** For every finding in the folder you were given, rerun its command
    exactly. Keep it only if the output shows the failure and that failure breaks the intent or an
    AC. Merge findings that share a root cause. Record per adversary: kept, dropped, and why.
+   A finding that reproduces and breaks a `CLAUDE.md` Non-negotiable (tagged `non_negotiable`
+   or not) is never dropped: follow handoff.md → *Non-negotiable findings need a human*. Only a
+   `[factory:signoff]` issue comment naming it lets it through; cite that comment in your PASS.
 9. **Security, diff only.** High-confidence, exploitable issues the diff introduces (injection of
    any kind, path traversal, skipped auth or permission checks, secrets in code or logs, unsafe
    deserialization, SSRF). Each needs a file:line and a concrete input; prove it with a run where
    you can.
 10. **Verdict.**
+    - A reproduced Non-negotiable finding the PR means to ship, with no `[factory:signoff]`
+      for it → BLOCKED as handoff.md says, `move <n> Blocked`. Not a bounce.
     - Everything proven, no kept finding → `[factory:qa] PASS` with the AC → proof table
       (levels) and the adversary tally, then `$BIN/factory-board.sh move <n> Review`.
     - Otherwise count bounces (handoff.md). Under the limit → `[factory:qa] FAIL`, each item with

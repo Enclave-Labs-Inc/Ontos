@@ -50,4 +50,6 @@ Adapted from [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lau
   is the last resort, for judgment calls only.
 - **Block only on what you can show.** Hold a card only for a failing run at this head or a bug a
   user would hit. Style, naming and "risks that need a future change to matter" are not blockers.
-  A problem the base already has is one line in the handoff, not a bounce.
+  A problem the base already has is one line in the handoff, not a bounce. Exception: a
+  reproduced break of a `CLAUDE.md` Non-negotiable always holds the card until a human signs it
+  off (handoff.md), even when the base or other code already does the same.
