@@ -2090,3 +2090,9 @@ async def test_source_has_other_acl(store: Neo4jStore) -> None:
 
     await store.add_fact(_make_fact("C", "knows", "D"))
     assert await store.source_has_other_acl("test-source", acl_ref="acl:hr") is True
+
+
+async def test_source_backfill_contract(store: Neo4jStore) -> None:
+    from tests.unit.test_source_backfill import check_backfill_contract
+
+    await check_backfill_contract(store)

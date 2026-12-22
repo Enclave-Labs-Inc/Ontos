@@ -2757,6 +2757,152 @@ def ontology_affected_sources(
     asyncio.run(_run())
 
 
+sources_app = typer.Typer(help="Trusted source registry commands.")
+app.add_typer(sources_app, name="sources")
+
+
+@sources_app.command("backfill")
+def sources_backfill(
+    ctx: typer.Context,
+    acting_on_behalf_of: Annotated[
+        str,
+        typer.Option(
+            "--acting-on-behalf-of",
+            help="Trusted-local-operator asserted identity; not authentication.",
+        ),
+    ],
+    apply: Annotated[
+        bool,
+        typer.Option("--apply", help="Register the sources. Without it this is a dry run."),
+    ] = False,
+    storage_path: Annotated[
+        str | None,
+        typer.Option("--storage-path", help="Local NetworkX storage path."),
+    ] = None,
+) -> None:
+    """Register sources ingested before the source registry existed.
+
+    Requires ontology_approver. Each (source_id, acl_ref) pair comes from
+    the provenance of stored facts and candidates the operator may VIEW;
+    a source id seen under several ACLs is reported and never registered.
+    """
+    from ontos.runtime.server import build_authz, build_store, initialize_store
+    from ontos.runtime.source_backfill import (
+        SourceBackfillDeniedError,
+        audit_source_backfill_setup_failure,
+        backfill_sources,
+    )
+    from ontos.storage.sources import SourceProvenanceIndex, SourceRecord, SourceRegistry
+
+    storage_url, storage_password_env = _cli_storage_override(ctx)
+    if storage_url is not None and storage_path is not None:
+        raise typer.BadParameter("--storage and --storage-path cannot be used together.")
+
+    if not acting_on_behalf_of.strip():
+        raise typer.BadParameter("--acting-on-behalf-of cannot be empty.")
+
+    resolved_path = None if storage_url is not None else _resolve_storage_path(storage_path)
+
+    try:
+        cfg = _build_cli_runtime_config(
+            resolved_path,
+            storage_url=storage_url,
+            storage_password_env=storage_password_env,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+    if cfg.storage_backend == "networkx" and cfg.storage_path is None:
+        typer.echo("Source backfill requires persistent storage.", err=True)
+        raise typer.Exit(code=2)
+
+    if not cfg.audit_db_url or not os.environ.get(cfg.audit_signing_key_env):
+        typer.echo("Persistent audit database and explicit signing key required.", err=True)
+        raise typer.Exit(code=2)
+
+    async def _run() -> None:
+        audit = await _open_cli_audit(cfg)
+
+        async def audit_setup_failure(
+            decision: Literal["authorization_error", "storage_error"],
+        ) -> None:
+            await audit_source_backfill_setup_failure(
+                audit=audit,
+                subject=acting_on_behalf_of,
+                agent_identity="ontos-cli-local-operator",
+                decision=decision,
+                apply=apply,
+            )
+
+        store = None
+        try:
+            try:
+                authz = build_authz(cfg)
+            except Exception:
+                await audit_setup_failure("authorization_error")
+                typer.echo("Authorization unavailable.", err=True)
+                raise typer.Exit(code=1) from None
+
+            try:
+                store = build_store(cfg)
+                if not isinstance(store, SourceRegistry) or not isinstance(
+                    store, SourceProvenanceIndex
+                ):
+                    raise TypeError("Storage does not support the source registry")
+                await initialize_store(store)
+            except Exception:
+                await audit_setup_failure("storage_error")
+                typer.echo("Storage unavailable.", err=True)
+                raise typer.Exit(code=1) from None
+
+            opened = store
+
+            async def persist() -> None:
+                nonlocal store
+                # NetworkX writes registrations to disk only on close.
+                store = None
+                await opened.close()
+
+            try:
+                backfill = await backfill_sources(
+                    index=opened,
+                    registry=opened,
+                    authz=authz,
+                    audit=audit,
+                    subject=acting_on_behalf_of,
+                    agent_identity="ontos-cli-local-operator",
+                    apply=apply,
+                    persist=persist,
+                )
+            except SourceBackfillDeniedError:
+                typer.echo("Source backfill denied.", err=True)
+                raise typer.Exit(code=1) from None
+            except Exception:
+                typer.echo("Source backfill failed; inspect the audit record.", err=True)
+                raise typer.Exit(code=1) from None
+
+            def _pairs(sources: tuple[SourceRecord, ...]) -> list[dict[str, str | None]]:
+                return [{"source_id": s.source_id, "acl_ref": s.acl_ref} for s in sources]
+
+            typer.echo(
+                json.dumps(
+                    {
+                        "dry_run": not backfill.applied,
+                        "new": _pairs(backfill.new),
+                        "already_registered": _pairs(backfill.already_registered),
+                        "conflicting": list(backfill.conflicting),
+                    },
+                    indent=2,
+                )
+            )
+        finally:
+            if store is not None:
+                await _close_store_without_masking(store)
+            await _close_store_without_masking(audit)
+
+    asyncio.run(_run())
+
+
 audit_app = typer.Typer(help="Audit chain commands.")
 app.add_typer(audit_app, name="audit")
 

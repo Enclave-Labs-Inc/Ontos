@@ -48,10 +48,42 @@ re-ingestion was added (#120). Sources ingested earlier have facts and
 candidates but no registry entry, so `ontos reingest` denies
 them.
 
-Register such a source by running a normal `ontos ingest` of
-it once with its original ACL. Facts the extractor
-reproduces are reaffirmed, not duplicated. An audited backfill command is
-tracked in #125.
+Register them from the provenance already in the store:
+
+```bash
+ontos sources backfill \
+  --acting-on-behalf-of "user:operator" \
+  --storage-path /trusted/ontos-store.pkl            # dry run
+ontos sources backfill ... --apply                   # register
+```
+
+```json
+{
+  "dry_run": true,
+  "new": [{"source_id": "old/globex.md", "acl_ref": null}],
+  "already_registered": [{"source_id": "deals/acme.md", "acl_ref": "acl:legal"}],
+  "conflicting": ["shared/plan.md"]
+}
+```
+
+- Each `(source_id, acl_ref)` pair comes from stored facts
+  (closed ones too) and candidates, which the ingest write path
+  stamped.
+- A source id seen under more than one ACL is listed under
+  `conflicting` and never registered; the command cannot tell
+  which ACL it was first ingested with. Register it with a
+  normal `ontos ingest` under the intended ACL.
+- Without `--apply` nothing is written. Rerunning is safe:
+  registered pairs move to `already_registered`.
+- Requires `ONTOLOGY_APPROVER` and a persistent audit database.
+  Only sources with a pair the operator may `VIEW` (or a public
+  one) are considered or listed.
+- Every run, allowed or not, writes an Article-12 record with
+  counts and a keyed `scope_ref` of the new pairs only.
+
+Alternatively, run a normal `ontos ingest` of the source once
+with its original ACL. Facts the extractor reproduces are
+reaffirmed, not duplicated.
 
 ## Finding the sources to re-ingest
 
@@ -305,6 +337,8 @@ Relevant automated tests include:
 - `tests/unit/test_scoped_reingest_preparation.py`
 - `tests/unit/test_scoped_reingest_recheck_interval.py`
 - `tests/unit/test_affected_sources.py`
+- `tests/unit/test_source_backfill.py`
+- `tests/unit/test_sources_backfill_cli.py`
 - `tests/unit/test_ontology_affected_sources_cli.py`
 - `tests/compliance/test_affected_sources_acl.py`
 

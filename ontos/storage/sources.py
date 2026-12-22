@@ -31,3 +31,14 @@ class SourceRegistry(Protocol):
     async def register_source(self, record: SourceRecord) -> None:
         """Idempotent registration of an exact (source_id, acl_ref) pair."""
         ...
+
+
+@runtime_checkable
+class SourceProvenanceIndex(Protocol):
+    async def provenance_sources(self) -> set[SourceRecord]:
+        """Every (source_id, acl_ref) pair stamped on stored facts and candidates.
+
+        Closed facts count. Privileged: callers must enforce operator
+        authorization and never disclose pairs the operator may not VIEW.
+        """
+        ...

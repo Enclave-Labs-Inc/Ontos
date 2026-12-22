@@ -42,6 +42,14 @@ See [RELEASING.md](RELEASING.md) for how a release is cut.
 
 ### Added
 
+- **`ontos sources backfill`** (#125): registers sources ingested before
+  the source registry (#120), so `ontos reingest` accepts them.
+  - Pairs come from the provenance of stored facts and candidates; a
+    source id seen under several ACLs is reported, never registered.
+  - Dry run by default (`--apply` writes); safe to rerun.
+  - Requires `ONTOLOGY_APPROVER`; only sources the operator may `VIEW`
+    are considered. Every run is Article-12 audited with counts and a
+    keyed scope only. Works on NetworkX and Neo4j.
 - **BM25 lexical search** (#119 phase 1): `search(..., mode="lexical")` is
   available on both backends and on the MCP `search` tool.
   - It ranks facts by their ids, predicate, and endpoint names and aliases,
