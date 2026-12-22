@@ -33,6 +33,23 @@ A FAIL or CHANGES lists only problems shown by a run at this head (a failing com
 reproduced bug) or a doc line the PR made wrong. Each one names the command, what it printed and
 what "fixed" looks like. Anything else goes under `Notes:` and does not bounce.
 
+## Non-negotiable findings need a human
+
+The repo's `CLAUDE.md` section **Non-negotiables** lists the rules no lane may trade away (here:
+provenance, audit-first, permission-aware traversal including never leaking that a forbidden node
+exists, bitemporal writes, sovereignty). A reproduced finding that breaks one of them can never be
+dropped by a lane, whatever the reason: a documented Tradeoff, an AC that seems to require it,
+existing code that already does the same, or an earlier lane's decision.
+
+- The PR did not mean it → normal FAIL or CHANGES.
+- The PR means it (its Tradeoffs accept it, or an AC requires it) → BLOCKED with
+  `Why: non-negotiable <name>: <finding title>`, the repro command and output, and
+  `To unblock:` comment `[factory:signoff] <finding title> · <why it is acceptable>` on the issue,
+  or change the issue or PR so it no longer happens; then move the card back to <QA|Review>.
+
+A `[factory:signoff]` comment on the issue covers the finding it names and nothing else.
+Lanes never write `[factory:signoff]`; the guard hook blocks it.
+
 ## BLOCKED comment
 
 ```
@@ -81,6 +98,9 @@ Each adversary writes `.factory/state/adversary/<n>/<patch-id>/<model>.json`:
    "expected": "'' (AC 3: text with n or fewer words is returned with no ellipsis)",
    "breaks": "AC 3"}]}
 ```
+
+A finding that breaks one of the repo's `CLAUDE.md` Non-negotiables also carries
+`"non_negotiable": "<its name>"` (for example `"permission-aware traversal"`).
 
 `findings: []` is a valid, complete result.
 
