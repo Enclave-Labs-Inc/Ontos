@@ -1,0 +1,37 @@
+{
+  "repo": "Enclave-Labs-Inc/Ontos",
+  "base": "main",
+  "project": {
+    "owner": "Enclave-Labs-Inc",
+    "number": 1,
+    "id": "PVT_kwDOEQ_OIM4BwEDC",
+    "status_field_id": "PVTSSF_lADOEQ_OIM4BwEDCzhuBz-M",
+    "options": {
+      "Backlog": "cd80e9db",
+      "Ready": "f4ec3aa6",
+      "Building": "c255cffa",
+      "QA": "565b5ff5",
+      "Review": "04a15c48",
+      "Blocked": "8f5a9781",
+      "Done": "452f1873"
+    }
+  },
+  "verify_commands": [
+    "uv run --extra dev --frozen ruff check ontos tests",
+    "uv run --extra dev --frozen mypy ontos",
+    "uv run --extra dev --frozen pytest -q -m 'not integration and not benchmark' -p no:cacheprovider"
+  ],
+  "max_parallel": 1,
+  "max_bounces": 2,
+  "merge_method": "squash",
+  "adversaries": [
+    "sonnet",
+    "opus"
+  ],
+  "auto_merge": true,
+  "test_command": "uv run --extra dev --frozen pytest -q -m \"not integration and not benchmark\" -p no:cacheprovider",
+  "test_globs": [
+    "tests/*"
+  ],
+  "pstack": "/Users/alias1623/.claude/plugins/cache/cursor-plugins/pstack/0.15.51/skills/poteto-mode"
+}
