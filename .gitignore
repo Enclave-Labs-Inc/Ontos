@@ -25,3 +25,8 @@ build/
 
 # Demo run output
 examples/demo/out/
+
+# Factory run state and per-issue worktrees (local only)
+.factory/
+.claude/worktrees/
+.claude/settings.local.json
