@@ -54,49 +54,53 @@ def tokenize(text: str) -> list[str]:
     ).split()
 
 
+class LexicalIndex[Key: Hashable]:
+    """BM25 term index and corpus statistics over one fixed set of documents.
+
+    Build one per visibility scope: the statistics are only correct for the
+    exact documents it was built from, so an index must never be reused for
+    a caller who sees a different set of facts.
+    """
+
+    def __init__(self, documents: Iterable[tuple[Key, Sequence[str]]]) -> None:
+        self._postings: dict[str, list[tuple[Key, int]]] = {}
+        lengths: dict[Key, int] = {}
+        for key, fields in documents:
+            tokens = [token for field in fields for token in tokenize(field)]
+            lengths[key] = len(tokens)
+            for term, frequency in Counter(tokens).items():
+                self._postings.setdefault(term, []).append((key, frequency))
+        self._count = len(lengths)
+        average_length = sum(lengths.values()) / max(self._count, 1) or 1.0
+        self._norms = {
+            key: K1 * (1 - B + B * length / average_length) for key, length in lengths.items()
+        }
+
+    def rank(self, query: str) -> list[tuple[float, Key]]:
+        """Score every indexed document against `query`.
+
+        Returns only documents sharing at least one token with the query,
+        unordered; callers sort with their backend-independent tie-break.
+        The idf variant is non-negative, so every matching document scores > 0.
+        """
+        scores: dict[Key, float] = {}
+        # Terms in sorted order so each document's sum is accumulated in the
+        # same order whichever path scores it: identical floats, identical ranks.
+        for term in sorted(set(tokenize(query))):
+            postings = self._postings.get(term)
+            if not postings:
+                continue
+            df = len(postings)
+            idf = math.log(1 + (self._count - df + 0.5) / (df + 0.5))
+            for key, frequency in postings:
+                gain = idf * frequency * (K1 + 1) / (frequency + self._norms[key])
+                scores[key] = scores.get(key, 0.0) + gain
+        return [(score, key) for key, score in scores.items()]
+
+
 def rank_bm25[Key: Hashable](
     query: str,
     documents: Iterable[tuple[Key, Sequence[str]]],
 ) -> list[tuple[float, Key]]:
-    """Score each (key, fields) document against `query`.
-
-    Returns only documents sharing at least one token with the query,
-    unordered; callers sort with their backend-independent tie-break.
-    The idf variant is non-negative, so every matching document scores > 0.
-    """
-    terms = sorted(set(tokenize(query)))
-    if not terms:
-        return []
-
-    tokenized: list[tuple[Key, Counter[str], int]] = []
-    for key, fields in documents:
-        tokens = [token for field in fields for token in tokenize(field)]
-        tokenized.append((key, Counter(tokens), len(tokens)))
-
-    count = len(tokenized)
-    if count == 0:
-        return []
-    average_length = sum(length for _, _, length in tokenized) / count or 1.0
-
-    document_frequency = {
-        term: sum(1 for _, counts, _ in tokenized if term in counts) for term in terms
-    }
-    idf = {
-        term: math.log(1 + (count - df + 0.5) / (df + 0.5))
-        for term, df in document_frequency.items()
-    }
-
-    scored: list[tuple[float, Key]] = []
-    for key, counts, length in tokenized:
-        score = 0.0
-        matched = False
-        for term in terms:
-            frequency = counts.get(term, 0)
-            if not frequency:
-                continue
-            matched = True
-            norm = K1 * (1 - B + B * length / average_length)
-            score += idf[term] * frequency * (K1 + 1) / (frequency + norm)
-        if matched:
-            scored.append((score, key))
-    return scored
+    """Score each (key, fields) document against `query` with a one-off index."""
+    return LexicalIndex(documents).rank(query)

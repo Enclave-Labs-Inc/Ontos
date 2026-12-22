@@ -14,6 +14,16 @@ See [RELEASING.md](RELEASING.md) for how a release is cut.
 
 ## [Unreleased]
 
+### Changed — lexical search caches its index per visibility scope (#134)
+- **NetworkX.** The BM25 index and corpus statistics are built once per
+  `(allowed_acls, acl_subject, as_of)` scope and reused. A repeat query at
+  50k facts drops from about 0.5 s to about 15 ms.
+- **Unchanged.** Results and ranks are identical to building the index per
+  query. Scopes never share an index; any `add_fact`, `close_fact`,
+  `supersede` or `upsert_entity` drops every cached scope. The cache is in
+  memory only and never written to the store file or a scan.
+- **Neo4j** still fetches and scores the visible corpus per query.
+
 ### Changed — BM25 is the default search (#119 phase 3)
 - **New `auto` mode.** Search now defaults to `auto`, set per deployment
   with `ONTOS_SEARCH_MODE` (`auto` | `substring` | `lexical`). `auto`
