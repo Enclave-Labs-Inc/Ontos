@@ -49,7 +49,7 @@ Print the plan's `summary` line.
 ## 4. After the wave
 
 1. Release every card you claimed: `bash $BIN/factory-claim.sh release <issue>`.
-2. Print each agent's one-line result: ✅ MERGED/PASS/READY · 🔁 FAIL/CHANGES/REBASE ·
+2. Print each agent's one-line result: ✅ MERGED/PASS/READY · 🔁 FAIL/CHANGES/REBASE · ⏳ WAITING ·
    🙋 BLOCKED · 🗡️ adversary.
 3. A lane that died (no one-line result, or an adversary reporting a refused write) is retried by
    the next plan automatically. If the same card's agents die in two waves of this run, move the

@@ -20,12 +20,12 @@ At most 10 lines, plus an optional fenced log excerpt of at most 20 lines.
 |---|---|---|
 | build | `READY` · `BLOCKED` | QA · Blocked |
 | qa | `PASS` · `FAIL` · `BLOCKED` | Review · Building · Blocked |
-| review | `MERGED` · `APPROVED` · `CHANGES` · `REBASE` · `BLOCKED` | Done · stays in Review with label `factory:merge-ready` · Building · Building · Blocked |
+| review | `MERGED` · `APPROVED` · `CHANGES` · `REBASE` · `WAITING` · `BLOCKED` | Done · stays in Review with label `factory:merge-ready` · Building · Building · stays in Review · Blocked |
 
 ## Bounces
 
 A bounce is a `[factory:qa] FAIL` or `[factory:review] CHANGES` comment. `REBASE` (the merge gate
-found a conflict with a newer base, exit 4) is not a bounce: nothing was wrong with the work. Count them on the issue
+found a conflict with a newer base, exit 4) and `WAITING` (required CI still running at the gate, exit 9) are not bounces: nothing was wrong with the work. Count them on the issue
 before moving a card back to Building. When the count reaches `max_bounces` (config, default 2),
 move the card to **Blocked** instead.
 

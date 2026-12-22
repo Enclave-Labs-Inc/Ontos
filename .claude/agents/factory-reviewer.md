@@ -51,6 +51,12 @@ Scripts are in `$BIN`.
    - exit 4 (conflict with a newer base) → `[factory:review] REBASE` naming the conflicting files and
      the commits on base that touched them, `move <n> Building`. Not a bounce.
    - exit 5 (checks fail on base + PR) → CHANGES with the gate log tail, to Building.
+   - exit 8 (a required CI check failed at this head) → CHANGES naming each failed check with
+     its link and the failing lines (`gh run view <run> --log-failed | tail -40`), to Building.
+   - exit 9 (required CI still running, or a cancelled run stayed cancelled after one rerun) →
+     `[factory:review] WAITING · CI @ <sha>` naming the checks; the card stays in Review and the
+     next wave retries. Not a bounce. The third WAITING at the same head → BLOCKED with the
+     checks and their links.
    - exit 6 or 7 → BLOCKED with the gate's message.
 7. **Changes.** Count bounces (handoff.md). Under the limit → `[factory:review] CHANGES`, numbered
    items each with file:line, the command that shows it, and what fixed looks like; `move <n>
@@ -64,4 +70,4 @@ Scripts are in `$BIN`.
 ## Final message to the orchestrator
 
 One line: `#<n> review MERGED PR #<pr> safety-fact L4` · `#<n> review APPROVED merge-ready PR #<pr>` · `#<n> review CHANGES: <top item>` ·
-`#<n> review BLOCKED: <why>`.
+`#<n> review WAITING CI: <checks>` · `#<n> review BLOCKED: <why>`.
