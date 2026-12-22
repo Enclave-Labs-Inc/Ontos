@@ -14,10 +14,14 @@
 #    then every verify_command there. Nothing merges unless all of them pass.
 # 4. Posts a `factory/gate` success status on <sha>. Make it a required check in branch
 #    protection, and GitHub refuses any merge that skipped the gate.
-# 5. Merges on GitHub pinned to <sha> (--match-head-commit), then deletes the remote branch.
+# 5. Waits for the PR's required checks (branch protection) to finish on <sha>. A check
+#    cancelled before it ran, such as a hosted runner that was never acquired, is rerun once.
+#    FACTORY_CI_TIMEOUT seconds (default 300) bounds the wait.
+# 6. Merges on GitHub pinned to <sha> (--match-head-commit), then deletes the remote branch.
 #
 # Exit codes: 0 merged · 2 usage · 3 PR state/head mismatch · 4 merge conflict with base
 #             5 verify_commands failed · 6 lock timeout · 7 GitHub merge refused
+#             8 a required check failed · 9 required checks still pending or cancelled
 set -euo pipefail
 . "$(dirname "$0")/factory-lib.sh"
 
@@ -91,6 +95,41 @@ if ! gh api -X POST "repos/$(cfg .repo)/statuses/$expect" -f state=success -f co
      -f description="verify_commands pass on latest $base + PR" >/dev/null 2>>"$log"; then
   echo "⚠️  could not post the factory/gate status; a branch rule that requires it will refuse the merge" >&2
 fi
+
+echo "⏳ waiting for required checks on ${expect:0:12}"
+deadline=$(( $(date +%s) + ${FACTORY_CI_TIMEOUT:-300} )) rerun=0
+while :; do
+  # gh exits 8 while checks are pending; the JSON is what we read.
+  checks=$(gh pr checks "$pr" --repo "$(cfg .repo)" --required --json name,bucket,link 2>>"$log" || true)
+  [ -n "$checks" ] || checks="[]"
+  if [ "$(jq length <<<"$checks")" = 0 ]; then
+    echo "⚠️  $base requires no checks, so there is nothing to wait for (see branch protection in onboard.md)" >&2
+    break
+  fi
+  failed=$(jq -r '[.[] | select(.bucket == "fail") | .name] | join(", ")' <<<"$checks")
+  if [ -n "$failed" ]; then
+    echo "⛔ required check failed on ${expect:0:12}: $failed" >&2
+    jq -r '.[] | select(.bucket == "fail") | "   \(.name): \(.link)"' <<<"$checks" >&2
+    exit 8
+  fi
+  cancelled=$(jq -r '[.[] | select(.bucket == "cancel") | .link | capture("/runs/(?<r>[0-9]+)/").r] | unique | .[]' <<<"$checks")
+  if [ -n "$cancelled" ] && [ "$rerun" = 0 ]; then
+    for run in $cancelled; do
+      echo "🔁 rerunning cancelled CI run $run" >&2
+      gh run rerun "$run" --failed --repo "$(cfg .repo)" >>"$log" 2>&1 || true
+    done
+    rerun=1
+  elif [ "$(jq '[.[] | select(.bucket == "pending" or .bucket == "cancel")] | length' <<<"$checks")" = 0 ]; then
+    echo "   ✅ required checks pass"
+    break
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "⛔ required checks not green after ${FACTORY_CI_TIMEOUT:-300}s:" \
+      "$(jq -r '[.[] | select(.bucket != "pass") | "\(.name)=\(.bucket)"] | join(", ")' <<<"$checks")" >&2
+    exit 9
+  fi
+  sleep 15
+done
 
 if [ "$check_only" = 1 ]; then
   echo "✅ #$pr is merge-ready at ${expect:0:12}: checks pass on latest $base + PR (not merged: --check-only)"

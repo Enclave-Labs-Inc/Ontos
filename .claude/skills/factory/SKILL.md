@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Autonomous GitHub-Project pipeline with a proof-first quality core. Cards moved to Ready come back as tested, adversarially checked, reviewed, merged PRs through Build → QA → Review lanes and a merge gate. Verbs - onboard, status, run, stop, learn, verify-setup. Use when the user says "factory", "/factory", "drain the board", "run the factory", "set up the factory", "stop the factory", or "what did the factory keep getting wrong".
+description: Autonomous GitHub-Project pipeline with a proof-first quality core. Cards moved to Ready come back as tested, adversarially checked, reviewed, merged PRs through Build → QA → Review lanes and a merge gate. Verbs - onboard, status, run, schedule, stop, learn, verify-setup. Use when the user says "factory", "/factory", "drain the board", "run the factory", "set up the factory", "stop the factory", or "what did the factory keep getting wrong".
 ---
 
 # factory — add cards, walk away, get merged PRs with proof
@@ -10,6 +10,7 @@ description: Autonomous GitHub-Project pipeline with a proof-first quality core.
 | `/factory onboard` | one-time setup: board, columns, labels, config, guard hooks → `references/onboard.md` |
 | `/factory status` | read-only snapshot: `bash .claude/factory/bin/factory-status.sh` |
 | `/factory run` | drain the board in waves of lane subagents → `references/run.md` |
+| `/factory schedule` | run unattended on this Mac: `bash .claude/factory/bin/factory-schedule.sh install [hour ...]` (also `status`, `kick`, `uninstall`); each slot runs `factory-nightly.sh` |
 | `/factory stop` | stop launching, stop running lanes, release claims → `references/stop.md` |
 | `/factory learn` | turn repeated bounces and blocks into Backlog cards that fix them structurally → `references/learn.md` |
 | `/factory verify-setup` | generate a project verify skill so QA can drive the real app → `references/verify-setup.md` |
