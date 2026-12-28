@@ -30,6 +30,11 @@ class SourceDocument(BaseModel):
     text: str
     metadata: dict[str, str] = Field(default_factory=dict)
     acl_ref: str | None = None
+    # Optional passage pointers for enclave integration (ENC-75). When
+    # set, the ingest pipeline stamps them onto every fact extracted
+    # from this document. ``source_id`` remains the stable ingest key.
+    doc_id: str | None = None
+    chunk_id: str | None = None
 
     model_config = ConfigDict(frozen=True)
 

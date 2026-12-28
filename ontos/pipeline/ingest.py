@@ -29,10 +29,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from ontos.extraction import ExtractionError, ExtractionInput, ExtractionResult, Extractor
 from ontos.extraction.identity import acl_scoped_entity_id
 from ontos.ingest import Connector
+from ontos.ingest.base import SourceDocument
 from ontos.ontology import Ontology
 from ontos.resolver import Resolver
 from ontos.runtime.models import Entity, Fact
-from ontos.storage.base import CandidateStore, CrossAclUpsertError, GraphStore
+from ontos.storage.base import (
+    CandidateStore,
+    CrossAclUpsertError,
+    GraphStore,
+    MissingAclError,
+)
 from ontos.storage.models import StoredEntity
 from ontos.storage.sources import SourceRecord, SourceRegistry
 from ontos.supersession import (
@@ -62,6 +68,42 @@ def _entity_identity_key(
         return None
 
     return entity_type.casefold(), canonical_name.casefold()
+
+
+def _passage_ids(doc: SourceDocument) -> tuple[str | None, str | None]:
+    """Resolve optional enclave passage pointers from the document."""
+    doc_id = doc.doc_id or doc.metadata.get("doc_id") or None
+    chunk_id = doc.chunk_id or doc.metadata.get("chunk_id") or None
+    return doc_id, chunk_id
+
+
+def _stamp_passage_provenance(fact: Fact, doc: SourceDocument) -> Fact:
+    """Copy passage pointers onto fact provenance without dropping source_id."""
+    doc_id, chunk_id = _passage_ids(doc)
+    updates: dict[str, str] = {}
+    if doc_id and fact.provenance.doc_id is None:
+        updates["doc_id"] = doc_id
+    if chunk_id and fact.provenance.chunk_id is None:
+        updates["chunk_id"] = chunk_id
+    if not updates:
+        return fact
+    return fact.model_copy(
+        update={"provenance": fact.provenance.model_copy(update=updates)}
+    )
+
+
+def _stamp_entity_passage(entity: Entity, doc: SourceDocument) -> Entity:
+    doc_id, chunk_id = _passage_ids(doc)
+    updates: dict[str, str] = {}
+    if doc_id and entity.provenance.doc_id is None:
+        updates["doc_id"] = doc_id
+    if chunk_id and entity.provenance.chunk_id is None:
+        updates["chunk_id"] = chunk_id
+    if not updates:
+        return entity
+    return entity.model_copy(
+        update={"provenance": entity.provenance.model_copy(update=updates)}
+    )
 
 
 def _scope_entity_ids(extraction: ExtractionResult, acl_ref: str | None) -> ExtractionResult:
@@ -280,6 +322,7 @@ class IngestPipeline:
         candidate_store: CandidateStore | None = None,
         source_registry: SourceRegistry | None = None,
         before_write: Callable[[SourceRecord], Awaitable[None]] | None = None,
+        require_acl: bool = False,
     ) -> None:
         self._connector = connector
         self._extractor = extractor
@@ -292,6 +335,7 @@ class IngestPipeline:
         self._error_policy = error_policy
         self._candidate_store = candidate_store
         self._before_write = before_write
+        self._require_acl = require_acl
         self._source_registry: SourceRegistry | None = (
             source_registry
             if source_registry is not None
@@ -483,10 +527,17 @@ class IngestPipeline:
             # Pre-check passed: safe to write all entities. upsert_entity
             # may still raise under a concurrent writer race (TOCTOU) —
             # route the same way for defense in depth.
+            if self._require_acl and doc.acl_ref is None:
+                raise MissingAclError(
+                    f"{doc.source_id}: strict integration mode rejects "
+                    "writes with acl_ref=None"
+                )
+
             try:
                 for entity in extraction.entities:
                     await self._check_write_access(source_identity)
-                    await self._store.upsert_entity(entity, acl_ref=doc.acl_ref)
+                    stamped = _stamp_entity_passage(entity, doc)
+                    await self._store.upsert_entity(stamped, acl_ref=doc.acl_ref)
             except CrossAclUpsertError:
                 if self._error_policy is ErrorPolicy.FAIL_FAST:
                     raise
@@ -539,6 +590,12 @@ class IngestPipeline:
                 write_fact: Fact = fact
                 if doc.acl_ref is not None and write_fact.acl_ref is None:
                     write_fact = write_fact.model_copy(update={"acl_ref": doc.acl_ref})
+                write_fact = _stamp_passage_provenance(write_fact, doc)
+                if self._require_acl and write_fact.acl_ref is None:
+                    raise MissingAclError(
+                        f"{doc.source_id}: strict integration mode rejects "
+                        "facts with acl_ref=None"
+                    )
 
                 decision = await self._supersession.decide(write_fact, self._store, self._ontology)
 

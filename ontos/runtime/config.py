@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import SplitResult, parse_qs, quote, unquote, urlsplit
 
 
 @dataclass(frozen=True, repr=False)
@@ -22,6 +22,8 @@ class StorageConfig:
     neo4j_user: str | None = None
     neo4j_password: str | None = None
     neo4j_database: str | None = None
+    postgres_url: str | None = field(default=None, repr=False)
+    postgres_schema: str | None = None
 
     def __repr__(self) -> str:
         """Diagnostic representation that never exposes credentials."""
@@ -32,7 +34,9 @@ class StorageConfig:
             f"neo4j_uri={self.neo4j_uri!r}, "
             f"neo4j_user={self.neo4j_user!r}, "
             f"neo4j_password={'***' if self.neo4j_password is not None else None!r}, "
-            f"neo4j_database={self.neo4j_database!r}"
+            f"neo4j_database={self.neo4j_database!r}, "
+            f"postgres_url={'***' if self.postgres_url is not None else None!r}, "
+            f"postgres_schema={self.postgres_schema!r}"
             ")"
         )
 
@@ -56,10 +60,14 @@ class StorageConfig:
                 path=Path(unquote(parsed.path)).expanduser(),
             )
 
+        if scheme in {"postgres", "postgresql", "postgresql+asyncpg"}:
+            return cls._from_postgres_url(url, parsed)
+
         if scheme not in {"neo4j", "neo4j+ssc", "bolt+s"}:
             raise ValueError(
                 f"unsupported storage URL scheme {scheme!r}; "
-                "expected networkx, neo4j, neo4j+ssc, or bolt+s"
+                "expected networkx, neo4j, neo4j+ssc, bolt+s, "
+                "postgres, postgresql, or postgresql+asyncpg"
             )
 
         if parsed.query or parsed.fragment:
@@ -92,6 +100,53 @@ class StorageConfig:
             neo4j_database=database,
         )
 
+    @classmethod
+    def _from_postgres_url(cls, url: str, parsed: SplitResult) -> StorageConfig:
+        split = parsed
+        if split.fragment:
+            raise ValueError("Postgres storage URL must not include a fragment")
+        if split.hostname is None:
+            raise ValueError("Postgres storage URL requires a host")
+        try:
+            port = split.port
+        except ValueError as exc:
+            raise ValueError("Postgres storage URL has an invalid port") from exc
+
+        database = unquote(split.path.lstrip("/"))
+        if not database or "/" in database:
+            raise ValueError("Postgres storage URL requires exactly one database name")
+
+        query = parse_qs(split.query, keep_blank_values=False)
+        unknown = set(query) - {"schema"}
+        if unknown:
+            raise ValueError(
+                "Postgres storage URL only supports the schema query parameter"
+            )
+        schema_values = query.get("schema", [])
+        if len(schema_values) > 1:
+            raise ValueError("Postgres storage URL schema must appear once")
+        schema = schema_values[0] if schema_values else None
+
+        host = split.hostname
+        if host is not None and ":" in host:
+            host = f"[{host}]"
+        authority_host = host or ""
+        userinfo = ""
+        if split.username is not None:
+            userinfo = quote(unquote(split.username), safe="")
+            if split.password is not None:
+                userinfo += f":{quote(unquote(split.password), safe='')}"
+            userinfo += "@"
+        netloc = f"{userinfo}{authority_host}"
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+        postgres_url = f"postgresql+asyncpg://{netloc}/{database}"
+        return cls(
+            backend="postgres",
+            postgres_url=postgres_url,
+            postgres_schema=schema,
+        )
+
 
 @dataclass(frozen=True)
 class RuntimeConfig:
@@ -106,6 +161,8 @@ class RuntimeConfig:
     listen_host: str
     listen_port: int
     ontology_path: Path | None
+    postgres_url: str | None = field(default=None, repr=False)
+    postgres_schema: str = "ontos"
     # #69: MCP caller authentication. Defaults keep programmatic
     # constructions (tests, embedders) on the asserted-identity path.
     auth_mode: str = "none"
@@ -128,6 +185,9 @@ class RuntimeConfig:
     # #119: default retrieval for MCP `search` and `ask`'s keyword seeds.
     # `substring` reverts to pre-0.11 behaviour.
     search_mode: str = "auto"
+    # ENC-75: `strict` refuses startup without jwt + authz and rejects
+    # writes with acl_ref=None. `off` preserves local/dev defaults.
+    integration_mode: str = "off"
 
     # M3: Both directories are required to enable verified identity
     # migrations. No migration configuration preserves legacy behavior.
@@ -163,6 +223,15 @@ class RuntimeConfig:
                 neo4j_database=storage.neo4j_database or self.neo4j_database,
             )
 
+        if storage.backend == "postgres":
+            return replace(
+                self,
+                storage_backend="postgres",
+                storage_path=None,
+                postgres_url=storage.postgres_url or self.postgres_url,
+                postgres_schema=storage.postgres_schema or self.postgres_schema,
+            )
+
         raise ValueError(f"unsupported storage backend {storage.backend!r}")
 
     @classmethod
@@ -187,13 +256,23 @@ class RuntimeConfig:
         raw_path = os.getenv("ONTOS_STORAGE_PATH", "")
         storage_path = Path(raw_path).expanduser() if raw_path else None
 
-        return cls(
-            storage_backend=os.getenv("ONTOS_STORAGE_BACKEND", "networkx"),
+        storage_backend = os.getenv("ONTOS_STORAGE_BACKEND", "").strip()
+        if not storage_backend:
+            storage_backend = os.getenv("ONTOS_GRAPH_BACKEND", "networkx").strip() or "networkx"
+
+        from ontos.runtime.integration import integration_mode_from_env
+
+        integration_mode = integration_mode_from_env()
+
+        cfg = cls(
+            storage_backend=storage_backend,
             storage_path=storage_path,
             neo4j_uri=os.getenv("NEO4J_URI"),
             neo4j_user=os.getenv("NEO4J_USER", "neo4j"),
             neo4j_password=os.getenv("NEO4J_PASSWORD"),
             neo4j_database=os.getenv("NEO4J_DATABASE", "neo4j"),
+            postgres_url=os.getenv("ONTOS_GRAPH_DB_URL") or None,
+            postgres_schema=os.getenv("ONTOS_GRAPH_SCHEMA", "ontos") or "ontos",
             audit_db_url=os.getenv(
                 "ONTOS_AUDIT_DB_URL", "sqlite+aiosqlite:///./audit-logs/audit.sqlite"
             ),
@@ -225,4 +304,9 @@ class RuntimeConfig:
             search_mode=search_mode,
             migration_dir=(Path(migration_raw).expanduser() if migration_raw else None),
             ontology_history_dir=(Path(history_raw).expanduser() if history_raw else None),
+            integration_mode=integration_mode,
         )
+        from ontos.runtime.integration import enforce_integration_mode
+
+        enforce_integration_mode(cfg)
+        return cfg

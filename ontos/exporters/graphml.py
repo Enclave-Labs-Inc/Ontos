@@ -43,6 +43,8 @@ _EDGE_KEYS = {
     "confidence": "e_confidence",
     "confidence_score": "e_confidence_score",
     "mapped_from_predicate": "e_mapped_from_predicate",
+    "doc_id": "e_doc_id",
+    "chunk_id": "e_chunk_id",
     "t_valid": "e_t_valid",
     "t_invalid": "e_t_invalid",
     "ingested_at": "e_ingested_at",
@@ -186,6 +188,8 @@ def load_graphml(path: Path) -> GraphScan:
                         confidence=Confidence(values["confidence"]),
                         confidence_score=float(values["confidence_score"]),
                         mapped_from_predicate=values.get("mapped_from_predicate"),
+                        doc_id=values.get("doc_id"),
+                        chunk_id=values.get("chunk_id"),
                     ),
                     t_valid=datetime.fromisoformat(values["t_valid"]),
                     t_invalid=(
@@ -303,6 +307,8 @@ def render_graphml(scan: GraphScan) -> str:
             _EDGE_KEYS["mapped_from_predicate"],
             fact.provenance.mapped_from_predicate,
         )
+        _add_data(edge, _EDGE_KEYS["doc_id"], fact.provenance.doc_id)
+        _add_data(edge, _EDGE_KEYS["chunk_id"], fact.provenance.chunk_id)
         _add_data(edge, _EDGE_KEYS["t_valid"], fact.t_valid.isoformat())
         _add_data(
             edge,

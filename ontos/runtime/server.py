@@ -173,9 +173,31 @@ def build_store(config: RuntimeConfig) -> GraphStore:
             auth=(user, password),
             database=config.neo4j_database,
         )
+    if config.storage_backend == "postgres":
+        if config.storage_path is not None:
+            log.warning(
+                "storage-path-ignored-for-backend",
+                backend="postgres",
+                storage_path=str(config.storage_path),
+                message=(
+                    "ONTOS_STORAGE_PATH / --storage-path is a NetworkxStore-only "
+                    "concept and is ignored for the Postgres backend."
+                ),
+            )
+        from ontos.storage.postgres_store import PostgresGraphStore
+
+        if not config.postgres_url:
+            raise RuntimeError(
+                "ONTOS_STORAGE_BACKEND=postgres requires ONTOS_GRAPH_DB_URL"
+            )
+        return PostgresGraphStore.from_url(
+            config.postgres_url,
+            schema=config.postgres_schema,
+            require_acl=config.integration_mode == "strict",
+        )
     raise NotImplementedError(
-        f"backend {config.storage_backend!r} is not wired — "
-        "supported: 'networkx' (dev), 'neo4j'. Neptune/LadybugDB land in M2."
+        f"backend {config.storage_backend!r} is not wired; "
+        "supported: 'networkx' (dev), 'neo4j', 'postgres'."
     )
 
 
@@ -273,6 +295,10 @@ def build_server(
     snapshot_metadata: SnapshotMetadata | None = None,
 ) -> FastMCP:
     cfg = config if config is not None else RuntimeConfig.from_env()
+
+    from ontos.runtime.integration import enforce_integration_mode
+
+    enforce_integration_mode(cfg)
 
     # Fail closed: configured migrations must never be bypassed by an
     # independently supplied executor. Validate before creating storage.

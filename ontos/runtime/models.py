@@ -37,6 +37,13 @@ class Provenance(BaseModel):
     pickles / Neo4j edges load with empty strings, and the registry
     treats an empty source version as "unstamped" (pass-through with
     a warning under non-strict, drop under strict).
+
+    **ENC-75: passage provenance.** ``doc_id`` and ``chunk_id`` are
+    optional pointers into the retrieval substrate (`enclave`). They
+    sit beside ``source_id`` rather than replacing it, so facts written
+    before these fields existed still load. A fact that cites a
+    passage carries both the original source identity and the document
+    plus chunk that produced it.
     """
 
     source_id: str
@@ -47,6 +54,8 @@ class Provenance(BaseModel):
     confidence: Confidence
     confidence_score: float = Field(ge=0.0, le=1.0)
     mapped_from_predicate: str | None = None
+    doc_id: str | None = None
+    chunk_id: str | None = None
 
     model_config = ConfigDict(frozen=True)
 

@@ -81,6 +81,10 @@ def _fact_node(fact: Fact) -> dict[str, object]:
     }
     if fact.provenance.mapped_from_predicate is not None:
         node["mappedFromPredicate"] = fact.provenance.mapped_from_predicate
+    if fact.provenance.doc_id is not None:
+        node["docId"] = fact.provenance.doc_id
+    if fact.provenance.chunk_id is not None:
+        node["chunkId"] = fact.provenance.chunk_id
     if fact.t_invalid is not None:
         node["tInvalid"] = fact.t_invalid.isoformat()
     if fact.superseded_by is not None:
@@ -232,6 +236,12 @@ def load_jsonld(path: Path) -> tuple[GraphScan, dict[str, str]]:
                             str(item["mappedFromPredicate"])
                             if item.get("mappedFromPredicate") is not None
                             else None
+                        ),
+                        doc_id=(
+                            str(item["docId"]) if item.get("docId") is not None else None
+                        ),
+                        chunk_id=(
+                            str(item["chunkId"]) if item.get("chunkId") is not None else None
                         ),
                     ),
                     t_valid=datetime.fromisoformat(str(item["tValid"])),

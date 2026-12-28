@@ -1,7 +1,7 @@
 # Lexical search (BM25)
 
 `search(..., mode="lexical")` ranks facts with Okapi BM25 (`k1 = 1.2`,
-`b = 0.75`). It is available on both storage backends.
+`b = 0.75`). It is available on NetworkX, Neo4j, and Postgres.
 
 This is #119 phases 1 and 3. Vector search (phase 2) and hybrid fusion
 come later.

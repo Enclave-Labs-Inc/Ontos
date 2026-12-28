@@ -528,6 +528,16 @@ class FactNotOpenError(StorageError):
     """The fact to close is missing or its validity window is already closed."""
 
 
+class MissingAclError(StorageError):
+    """Raised when strict integration mode rejects a write with no ACL.
+
+    Public facts (`acl_ref is None`) are valid in local and development
+    deployments. Integration mode with `enclave` requires every fact and
+    entity write to carry an ACL so a missing stamp cannot become a
+    public leak.
+    """
+
+
 class CrossAclUpsertError(StorageError):
     """Raised when ``upsert_entity`` would write entity attributes
     under a different ACL than the one currently stamped on the
