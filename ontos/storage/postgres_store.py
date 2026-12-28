@@ -24,6 +24,7 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from importlib.resources import files
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import structlog
@@ -80,11 +81,17 @@ def normalize_postgres_url(db_url: str) -> str:
     if db_url.startswith("postgresql://"):
         db_url = "postgresql+asyncpg://" + db_url[len("postgresql://") :]
     if "+asyncpg" not in db_url:
+        scheme = urlsplit(db_url).scheme or "unknown"
         raise RuntimeError(
             "graph DB URL must use an async driver "
-            f"(postgresql+asyncpg://); got: {db_url}"
+            f"(postgresql+asyncpg://); got scheme {scheme!r}"
         )
     return db_url
+
+
+def escape_like_pattern(value: str) -> str:
+    """Escape LIKE metacharacters so `%`, `_`, and `\\` match literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _as_datetime(value: Any) -> datetime | None:
@@ -577,12 +584,12 @@ class PostgresGraphStore:
             FROM {self._q}.entities e
             WHERE {self._acl_clause("e.acl_ref")}
               AND (
-                    lower(e.id) LIKE :pattern
-                    OR lower(coalesce(e.canonical_name, '')) LIKE :pattern
+                    lower(e.id) LIKE :pattern ESCAPE '\\'
+                    OR lower(coalesce(e.canonical_name, '')) LIKE :pattern ESCAPE '\\'
                     OR EXISTS (
                         SELECT 1
                         FROM jsonb_array_elements_text(e.aliases) AS alias(value)
-                        WHERE lower(alias.value) LIKE :pattern
+                        WHERE lower(alias.value) LIKE :pattern ESCAPE '\\'
                     )
               )
               AND EXISTS (
@@ -595,7 +602,7 @@ class PostgresGraphStore:
               )
         """
         params = {
-            "pattern": f"%{needle}%",
+            "pattern": f"%{escape_like_pattern(needle)}%",
             "as_of": as_of,
             **_acl_params(acl_subject, allowed_acls),
         }
@@ -1006,6 +1013,7 @@ class PostgresGraphStore:
             raise ValueError("source_id must not be empty")
         if record.acl_ref is not None and not record.acl_ref.strip():
             raise ValueError("acl_ref must not be empty")
+        self._reject_missing_acl(record.acl_ref, what="source registration")
         sql = f"""
             INSERT INTO {self._q}.sources (source_id, acl_ref)
             VALUES (:source_id, :acl_ref)
@@ -1030,6 +1038,8 @@ class PostgresGraphStore:
     async def add_candidates(self, candidates: list[RejectedCandidate]) -> int:
         if not candidates:
             return 0
+        for candidate in candidates:
+            self._reject_missing_acl(candidate.acl_ref, what="candidate write")
         added = 0
         sql = f"""
             INSERT INTO {self._q}.candidates (

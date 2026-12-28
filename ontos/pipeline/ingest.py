@@ -514,6 +514,14 @@ class IngestPipeline:
             )
             await self._check_write_access(source_identity)
 
+            # Strict mode must reject a public document before any
+            # durable write, including the source-registry reservation.
+            if self._require_acl and doc.acl_ref is None:
+                raise MissingAclError(
+                    f"{doc.source_id}: strict integration mode rejects "
+                    "writes with acl_ref=None"
+                )
+
             # Reserve the source identity before any entity, candidate,
             # merge, or fact writes. This is intentionally after
             # extraction and entity preflight: failed extractions and
@@ -522,15 +530,6 @@ class IngestPipeline:
             if self._source_registry is not None:
                 await self._source_registry.register_source(
                     SourceRecord(source_id=doc.source_id, acl_ref=doc.acl_ref)
-                )
-
-            # Pre-check passed: safe to write all entities. upsert_entity
-            # may still raise under a concurrent writer race (TOCTOU) —
-            # route the same way for defense in depth.
-            if self._require_acl and doc.acl_ref is None:
-                raise MissingAclError(
-                    f"{doc.source_id}: strict integration mode rejects "
-                    "writes with acl_ref=None"
                 )
 
             try:

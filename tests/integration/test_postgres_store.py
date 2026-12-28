@@ -15,11 +15,13 @@ from pathlib import Path
 import pytest
 
 from ontos.executor import DeterministicExecutor
+from ontos.extraction.base import CandidateProvenance, CandidateTriple, RejectedCandidate
 from ontos.ontology import load_ontology
 from ontos.planner import Plan, SeedByEntity, TraversalStep
 from ontos.runtime.models import Confidence, Entity, Fact, Provenance
 from ontos.storage.base import FactAlreadyExistsError, FactNotOpenError, MissingAclError
 from ontos.storage.postgres_store import PostgresGraphStore
+from ontos.storage.sources import SourceRecord
 from tests.compliance.test_bitemporal_integrity import CHECKS as BITEMPORAL_CHECKS
 from tests.compliance.test_scan_raw_endpoint_leak import CHECKS as SCAN_LEAK_CHECKS
 from tests.unit.test_storage_read_determinism import CHECKS as DETERMINISM_CHECKS
@@ -309,6 +311,36 @@ async def test_strict_store_rejects_public_writes(postgres_url: str) -> None:
             await store.add_fact(_make_fact("A", "knows", "B"))
         with pytest.raises(MissingAclError):
             await store.upsert_entity(_entity("person:alice", "Alice"))
+        with pytest.raises(MissingAclError):
+            await store.register_source(SourceRecord(source_id="public-doc", acl_ref=None))
+        with pytest.raises(MissingAclError):
+            await store.add_candidates(
+                [
+                    RejectedCandidate(
+                        raw_triple=CandidateTriple(
+                            subject_id="person:alice",
+                            subject_type="Person",
+                            subject_canonical_name="Alice",
+                            predicate="works_at",
+                            object_id="company:acme",
+                            object_type="Company",
+                            object_canonical_name="Acme",
+                            llm_confidence=0.4,
+                        ),
+                        reason="below_min_confidence",
+                        provenance=CandidateProvenance(
+                            source_id="public-doc",
+                            extractor_id="test",
+                            extractor_version="1",
+                            ontology_id="starter",
+                            ontology_version="1",
+                            confidence_score=0.4,
+                        ),
+                        acl_ref=None,
+                    )
+                ]
+            )
+        assert await store.get_source_record("public-doc", acl_ref=None) is None
         await store.add_fact(_make_fact("A", "knows", "B", acl_ref="acl:hr"))
     finally:
         async with store._engine.begin() as conn:
@@ -316,6 +348,42 @@ async def test_strict_store_rejects_public_writes(postgres_url: str) -> None:
 
             await conn.execute(text('DROP SCHEMA IF EXISTS "ontos_strict" CASCADE'))
         await store.close()
+
+
+async def test_search_entities_treats_like_metacharacters_literally(
+    store: PostgresGraphStore,
+) -> None:
+    await store.upsert_entity(_entity("company:percent", "100% Owned", "Company"))
+    await store.upsert_entity(_entity("company:under", "under_score", "Company"))
+    await store.upsert_entity(_entity("company:slash", "path\\", "Company"))
+    await store.upsert_entity(_entity("company:plain", "Plain Co", "Company"))
+    now = datetime.now(UTC)
+    for entity_id in (
+        "company:percent",
+        "company:under",
+        "company:slash",
+        "company:plain",
+    ):
+        await store.add_fact(
+            Fact(
+                subject_id=entity_id,
+                predicate="related_to",
+                object_id=(
+                    "company:plain" if entity_id != "company:plain" else "company:percent"
+                ),
+                provenance=_provenance(),
+                t_valid=now,
+                ingested_at=now,
+            )
+        )
+
+    percent_hits = await store.search_entities("%")
+    under_hits = await store.search_entities("_")
+    slash_hits = await store.search_entities("\\")
+    assert [entity.id for entity in percent_hits] == ["company:percent"]
+    assert [entity.id for entity in under_hits] == ["company:under"]
+    assert [entity.id for entity in slash_hits] == ["company:slash"]
+    assert await store.search_entities("plain%") == []
 
 
 async def test_shared_contract_bitemporal(store: PostgresGraphStore) -> None:

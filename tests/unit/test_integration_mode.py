@@ -134,5 +134,45 @@ async def test_pipeline_require_acl_rejects_public_facts() -> None:
         supersession=NullSupersessionPolicy(),
         require_acl=True,
     )
+    store = pipeline._store
     with pytest.raises(MissingAclError, match="acl_ref=None"):
         await pipeline.run()
+    assert await store.get_source_record("doc", acl_ref=None) is None
+    assert store._source_acls == set()
+
+
+async def test_strict_reject_leaves_zero_source_rows() -> None:
+    from ontos.pipeline.ingest import IngestPipeline
+
+    class _Extractor:
+        id = "stub"
+        version = "0"
+
+        async def extract(self, input):  # type: ignore[no-untyped-def]
+            from ontos.extraction.base import ExtractionResult
+
+            return ExtractionResult(facts=[_fact(acl_ref=None)])
+
+    class _Connector:
+        id = "stub"
+        source_kind = "text"
+
+        async def iter_documents(self):  # type: ignore[no-untyped-def]
+            from ontos.ingest.base import SourceDocument
+
+            yield SourceDocument(source_id="public-doc", text="Alice works at Acme.")
+
+    store = NetworkxStore()
+    pipeline = IngestPipeline(
+        connector=_Connector(),
+        extractor=_Extractor(),
+        resolver=None,
+        store=store,
+        ontology=None,  # type: ignore[arg-type]
+        supersession=NullSupersessionPolicy(),
+        require_acl=True,
+    )
+    with pytest.raises(MissingAclError, match="acl_ref=None"):
+        await pipeline.run()
+    assert await store.get_source_record("public-doc", acl_ref=None) is None
+    assert store._source_acls == set()

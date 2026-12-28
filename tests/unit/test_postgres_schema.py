@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ontos.storage.postgres_store import (
+    escape_like_pattern,
     load_schema_sql,
     normalize_postgres_url,
     validate_schema_name,
@@ -47,3 +48,21 @@ def test_normalize_postgres_url_requires_async_driver() -> None:
     )
     with pytest.raises(RuntimeError, match="async"):
         normalize_postgres_url("postgresql+psycopg://ontos@localhost/enclave")
+
+
+def test_normalize_postgres_url_error_omits_credentials() -> None:
+    secret = "super-secret-password"
+    url = f"postgresql+psycopg://ontos:{secret}@db.example:5432/enclave"
+    with pytest.raises(RuntimeError) as exc_info:
+        normalize_postgres_url(url)
+    message = str(exc_info.value)
+    assert secret not in message
+    assert url not in message
+    assert "psycopg" in message or "postgresql+psycopg" in message
+
+
+def test_escape_like_pattern_escapes_metacharacters() -> None:
+    assert escape_like_pattern("%") == "\\%"
+    assert escape_like_pattern("_") == "\\_"
+    assert escape_like_pattern("\\") == "\\\\"
+    assert escape_like_pattern("a%b_c\\") == "a\\%b\\_c\\\\"
