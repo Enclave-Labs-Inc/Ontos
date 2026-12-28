@@ -888,6 +888,7 @@ def ingest(
         ontology=ontology,
         candidate_store=candidate_store,
         error_policy=ErrorPolicy(error_policy),
+        require_acl=cfg.integration_mode == "strict",
     )
 
     tool_arguments: dict[str, object] = {

@@ -117,6 +117,8 @@ def _fact_to_edge_props(fact: Fact) -> dict[str, Any]:
         "prov_confidence": fact.provenance.confidence.value,
         "prov_confidence_score": fact.provenance.confidence_score,
         "prov_mapped_from_predicate": fact.provenance.mapped_from_predicate,
+        "prov_doc_id": fact.provenance.doc_id,
+        "prov_chunk_id": fact.provenance.chunk_id,
     }
 
 
@@ -157,6 +159,8 @@ def _edge_props_to_fact(subject_id: str, object_id: str, props: dict[str, Any]) 
             confidence=Confidence(props["prov_confidence"]),
             confidence_score=props["prov_confidence_score"],
             mapped_from_predicate=props.get("prov_mapped_from_predicate"),
+            doc_id=props.get("prov_doc_id"),
+            chunk_id=props.get("prov_chunk_id"),
         ),
         t_valid=_to_python_datetime(props["t_valid"]),
         t_invalid=_to_python_datetime(props.get("t_invalid")),

@@ -23,6 +23,7 @@ from ontos.pipeline.ingest import (
     IngestReport,
 )
 from ontos.resolver import Resolver
+from ontos.runtime.integration import require_acl_writes
 from ontos.runtime.scoped_reingest import (
     ScopedReingestDeniedError,
     _audit_decision,
@@ -172,6 +173,7 @@ async def run_scoped_reingest(
         source_registry=registry,
         error_policy=ErrorPolicy.FAIL_FAST,
         before_write=before_write,
+        require_acl=require_acl_writes(),
     )
 
     try:

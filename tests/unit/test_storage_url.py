@@ -74,9 +74,20 @@ def test_storage_url_rejects_bad_port() -> None:
         StorageConfig.from_url("neo4j://db.example:notaport/knowledge")
 
 
+def test_postgres_url_parses_connection_and_schema() -> None:
+    cfg = StorageConfig.from_url(
+        "postgresql+asyncpg://alice:secret@db.example:5432/enclave?schema=ontos"
+    )
+
+    assert cfg.backend == "postgres"
+    assert cfg.postgres_url == "postgresql+asyncpg://alice:secret@db.example:5432/enclave"
+    assert cfg.postgres_schema == "ontos"
+    assert "secret" not in repr(cfg)
+
+
 def test_storage_url_rejects_unknown_scheme() -> None:
     with pytest.raises(ValueError, match="scheme"):
-        StorageConfig.from_url("postgresql://db.example/knowledge")
+        StorageConfig.from_url("mysql://db.example/knowledge")
 
 
 def test_storage_config_repr_never_exposes_password() -> None:

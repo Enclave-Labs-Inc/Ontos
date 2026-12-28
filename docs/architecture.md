@@ -36,10 +36,13 @@ Every request path passes through the audit sink before returning. No exceptions
 
 ## Storage tiers
 
-- **M0 (current):** `NetworkxStore` — in-memory MultiDiGraph. Dev-only.
+- **M0 (current):** `NetworkxStore`. In-memory MultiDiGraph. Dev-only.
 - **M1:** Neo4j via the official `neo4j` Python driver. Default for regulated deploy.
+- **Postgres (`PostgresGraphStore`):** PostgreSQL 18 backend for deployments that already run `enclave` on Postgres. Select with `ONTOS_STORAGE_BACKEND=postgres` (or `ONTOS_GRAPH_BACKEND=postgres`) and `ONTOS_GRAPH_DB_URL`. Graph tables live in schema `ontos` by default so one database can hold both systems. Facts keep bitemporal columns, `acl_ref`, and provenance, including optional `doc_id` and `chunk_id` passage pointers.
 - **M2 optional:** LadybugDB (community Kuzu fork) for embedded / zero-infra local runs.
 - **M2 optional:** Amazon Neptune for AWS-only shops.
+
+Set `ONTOS_INTEGRATION_MODE=strict` when Ontos shares identity and ACLs with `enclave`. Startup then requires `ONTOS_AUTH_MODE=jwt` and an active authz backend, and writes with `acl_ref=None` are rejected. Leave the flag off for local development.
 
 ## Data model — Fact is immutable
 

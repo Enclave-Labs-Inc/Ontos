@@ -260,7 +260,7 @@ ontos/
 ├── pipeline/     # ingest pipeline: extract → resolve → supersede → write
 ├── resolver/     # entity resolution
 ├── supersession/ # bitemporal supersession policies
-├── storage/      # GraphStore + CandidateStore: NetworkX (dev), Neo4j
+├── storage/      # GraphStore + CandidateStore: NetworkX (dev), Neo4j, Postgres
 ├── exporters/    # GraphML / JSON-LD / SVG / Cypher, Neo4j push
 ├── authz/        # in-memory and OpenFGA authorization backends
 ├── audit/        # Article-12 audit emitters (in-memory, Postgres/SQLite)

@@ -330,6 +330,8 @@ def load_cypher(path: Path) -> GraphScan:
                         confidence=Confidence(_required_str(props, "confidence")),
                         confidence_score=float(confidence_score),
                         mapped_from_predicate=_optional_str(props, "mapped_from_predicate"),
+                        doc_id=_optional_str(props, "doc_id"),
+                        chunk_id=_optional_str(props, "chunk_id"),
                     ),
                     t_valid=datetime.fromisoformat(_required_str(props, "t_valid")),
                     t_invalid=(
@@ -479,6 +481,8 @@ async def push_neo4j(
                 "confidence": fact.provenance.confidence.value,
                 "confidence_score": fact.provenance.confidence_score,
                 "mapped_from_predicate": fact.provenance.mapped_from_predicate,
+                "doc_id": fact.provenance.doc_id,
+                "chunk_id": fact.provenance.chunk_id,
                 "t_valid": fact.t_valid.isoformat(),
                 "ingested_at": fact.ingested_at.isoformat(),
             }
@@ -573,6 +577,8 @@ def render_cypher(scan: GraphScan) -> str:
                     ("confidence", fact.provenance.confidence.value),
                     ("confidence_score", fact.provenance.confidence_score),
                     ("mapped_from_predicate", fact.provenance.mapped_from_predicate),
+                    ("doc_id", fact.provenance.doc_id),
+                    ("chunk_id", fact.provenance.chunk_id),
                     ("t_valid", fact.t_valid.isoformat()),
                     (
                         "t_invalid",

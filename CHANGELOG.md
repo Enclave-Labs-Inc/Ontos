@@ -14,6 +14,21 @@ See [RELEASING.md](RELEASING.md) for how a release is cut.
 
 ## [Unreleased]
 
+### Added — PostgreSQL GraphStore for shared enclave databases (ENC-75)
+- **`PostgresGraphStore`.** Ontos can persist the knowledge graph in
+  PostgreSQL 18, including the same database `enclave` already uses.
+  Select it with `ONTOS_STORAGE_BACKEND=postgres` or
+  `ONTOS_GRAPH_BACKEND=postgres`, and point `ONTOS_GRAPH_DB_URL` at the
+  database. Tables live in `ONTOS_GRAPH_SCHEMA` (default `ontos`).
+- **Passage provenance.** `Provenance` gains optional `doc_id` and
+  `chunk_id`. `source_id` is unchanged. Ingest stamps the pointers from
+  `SourceDocument.doc_id` / `chunk_id` or matching metadata keys.
+- **Strict integration mode.** `ONTOS_INTEGRATION_MODE=strict` refuses
+  startup without JWT caller auth and an active authz backend, and
+  rejects writes with `acl_ref=None`. The default remains `off`.
+- **ACL-filtered BM25 and Personalized PageRank** run on the Postgres
+  backend with the same visibility rules as NetworkX and Neo4j.
+
 ### Changed — lexical search caches its index per visibility scope (#134)
 - **NetworkX.** The BM25 index and corpus statistics are built once per
   `(allowed_acls, acl_subject, as_of)` scope and reused. A repeat query at
